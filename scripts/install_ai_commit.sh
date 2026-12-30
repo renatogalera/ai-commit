@@ -141,6 +141,30 @@ fi
 echo "Download completed."
 
 ###########################################
+# Verify the asset against the release checksums
+###########################################
+CHECKSUMS_URL=$(echo "$API_RESPONSE" | jq -r '[.assets[] | select(.name | endswith("checksums.txt"))][0].browser_download_url // empty')
+if [ -z "$CHECKSUMS_URL" ]; then
+    rm -f "$TMP_FILE"
+    error_exit "Release has no checksums file; refusing to install an unverified binary."
+fi
+CHECKSUMS=$(curl -fsSL "$CHECKSUMS_URL") || { rm -f "$TMP_FILE"; error_exit "Failed to download checksums."; }
+EXPECTED_SUM=$(echo "$CHECKSUMS" | awk -v name="$ASSET_NAME" '$2 == name { print $1 }')
+if command -v sha256sum &>/dev/null; then
+    ACTUAL_SUM=$(sha256sum "$TMP_FILE" | awk '{ print $1 }')
+elif command -v shasum &>/dev/null; then
+    ACTUAL_SUM=$(shasum -a 256 "$TMP_FILE" | awk '{ print $1 }')
+else
+    rm -f "$TMP_FILE"
+    error_exit "sha256sum or shasum is required to verify the download."
+fi
+if [ -z "$EXPECTED_SUM" ] || [ "$EXPECTED_SUM" != "$ACTUAL_SUM" ]; then
+    rm -f "$TMP_FILE"
+    error_exit "Checksum verification failed for ${ASSET_NAME}."
+fi
+echo "Checksum verified."
+
+###########################################
 # Check if the asset is an archive (tar.gz or tgz)
 # If so, extract it to find the ai-commit binary.
 ###########################################
