@@ -6,8 +6,8 @@ import (
     "fmt"
     "strings"
 
-    openai "github.com/openai/openai-go/v2"
-    "github.com/openai/openai-go/v2/option"
+    openai "github.com/openai/openai-go/v4"
+    "github.com/openai/openai-go/v4/option"
     "github.com/renatogalera/ai-commit/pkg/ai"
 )
 
@@ -20,20 +20,19 @@ type Client struct {
 }
 
 func NewCompatClient(provider, apiKey, model, baseURL string) *Client {
-    // Build client with provided options.
-    switch {
-    case strings.TrimSpace(apiKey) != "" && strings.TrimSpace(baseURL) != "":
-        c := openai.NewClient(option.WithAPIKey(apiKey), option.WithBaseURL(strings.TrimRight(baseURL, "/")))
-        return &Client{BaseAIClient: ai.BaseAIClient{Provider: provider}, client: c, model: model}
-    case strings.TrimSpace(apiKey) != "":
-        c := openai.NewClient(option.WithAPIKey(apiKey))
-        return &Client{BaseAIClient: ai.BaseAIClient{Provider: provider}, client: c, model: model}
-    case strings.TrimSpace(baseURL) != "":
-        c := openai.NewClient(option.WithBaseURL(strings.TrimRight(baseURL, "/")))
-        return &Client{BaseAIClient: ai.BaseAIClient{Provider: provider}, client: c, model: model}
-    default:
-        c := openai.NewClient()
-        return &Client{BaseAIClient: ai.BaseAIClient{Provider: provider}, client: c, model: model}
+    // Plaintext HTTP is accepted for loopback endpoints only (local gateways);
+    // the SDK keeps refusing to send credentials over HTTP to any other host.
+    opts := []option.RequestOption{option.WithUnsafeAllowHTTP()}
+    if strings.TrimSpace(apiKey) != "" {
+        opts = append(opts, option.WithAPIKey(apiKey))
+    }
+    if strings.TrimSpace(baseURL) != "" {
+        opts = append(opts, option.WithBaseURL(strings.TrimRight(baseURL, "/")))
+    }
+    return &Client{
+        BaseAIClient: ai.BaseAIClient{Provider: provider},
+        client:       openai.NewClient(opts...),
+        model:        model,
     }
 }
 

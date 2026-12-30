@@ -418,6 +418,9 @@ Placeholders:
 ## Security & privacy
 
 * AI-Commit sends your **diffs/prompts** to the configured provider(s). Review your provider’s data retention and privacy policies. For highly sensitive repos, prefer **local** providers (e.g., **Ollama**) or configure strict limits.
+* Only **staged** content is sent. Untracked files, unstaged edits and symlink targets are never included.
+* The config file is kept readable by its owner only (`0600`), since it may hold API keys.
+* OpenAI-compatible providers require **HTTPS**; plain HTTP is accepted only for loopback addresses such as `localhost`.
 
 ---
 

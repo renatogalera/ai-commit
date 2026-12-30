@@ -167,3 +167,15 @@ func TestUninstallNoHook(t *testing.T) {
 		t.Error("expected error when no hook exists")
 	}
 }
+
+func TestShellQuote(t *testing.T) {
+	t.Parallel()
+	in := `/tmp/a b/$(id)/it's;ai-commit`
+	out, err := exec.Command("sh", "-c", "printf %s "+shellQuote(in)).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != in {
+		t.Errorf("got %q, want %q", out, in)
+	}
+}

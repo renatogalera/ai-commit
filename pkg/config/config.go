@@ -79,12 +79,13 @@ func LoadOrCreateConfig() (*Config, error) {
 	configPath := filepath.Join(configDir, "config.yaml")
 
 	if _, err := os.Stat(configDir); os.IsNotExist(err) {
-		if err := os.MkdirAll(configDir, 0o755); err != nil {
+		if err := os.MkdirAll(configDir, 0o700); err != nil {
 			return nil, fmt.Errorf("failed to create config directory: %w", err)
 		}
 	}
 
-    if _, err := os.Stat(configPath); os.IsNotExist(err) {
+    info, err := os.Stat(configPath)
+    if os.IsNotExist(err) {
         defaultCfg := &Config{
             Provider:      DefaultProvider,
             AuthorName:    DefaultAuthorName,
@@ -115,6 +116,12 @@ func LoadOrCreateConfig() (*Config, error) {
         return defaultCfg, nil
     }
 
+    // The file may hold API keys: tighten files created with looser permissions.
+    // Best effort, since a read-only or externally managed config is still usable.
+    if err == nil && info.Mode().Perm()&0o077 != 0 {
+        _ = os.Chmod(configPath, info.Mode().Perm()&0o700)
+    }
+
     data, err := os.ReadFile(configPath)
     if err != nil {
         return nil, fmt.Errorf("failed to read config file: %w", err)
@@ -131,7 +138,7 @@ func saveConfig(path string, cfg *Config) error {
 	if err != nil {
 		return fmt.Errorf("failed to marshal config: %w", err)
 	}
-	return os.WriteFile(path, data, 0o644)
+	return os.WriteFile(path, data, 0o600)
 }
 
 func ResolveAPIKey(flagVal, envVar, configVal, provider string) (string, error) {

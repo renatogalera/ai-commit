@@ -91,7 +91,13 @@ if [ -z "$COMMIT_SOURCE" ]; then
         printf '%%s\n' "$MSG" > "$COMMIT_MSG_FILE"
     fi
 fi
-`, hookMarker, bin)
+`, hookMarker, shellQuote(bin))
+}
+
+// shellQuote quotes s as a single POSIX shell word, so that paths containing
+// spaces or shell metacharacters are not interpreted by the hook.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // Install writes the hook script. Returns an error if a third-party
