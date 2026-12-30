@@ -13,6 +13,7 @@ import (
 	"time"
 
 	gogit "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/renatogalera/ai-commit/pkg/committypes"
 	"github.com/renatogalera/ai-commit/pkg/config"
@@ -39,13 +40,12 @@ func IsGitRepository(ctx context.Context) bool {
 	return err == nil
 }
 
-// GetGitDiffIgnoringMoves builds a textual diff based on HEAD vs current working tree,
+// GetGitDiffIgnoringMoves builds a textual diff based on HEAD vs the index,
 // focused on staged changes (status.Staging != Unmodified). It removes moves and
 // attempts to drop pure comment-only changes to produce a cleaner prompt for LLMs.
 //
-// NOTE: New content is read from the working tree, not the index. This is a known limitation
-// if the user stages partial changes and then edits further. To make it *exactly* reflect the
-// index, you’d need to read blobs from the index (or shell-out to `git show :path`).
+// New content is read from the index, not the working tree, so untracked files,
+// unstaged edits and symlink targets are never sent to the AI provider.
 func GetGitDiffIgnoringMoves(ctx context.Context) (string, error) {
 	repo, err := openRepo()
 	if err != nil {
@@ -61,6 +61,11 @@ func GetGitDiffIgnoringMoves(ctx context.Context) (string, error) {
 	}
 	if status.IsClean() {
 		return "", nil
+	}
+
+	idx, err := repo.Storer.Index()
+	if err != nil {
+		return "", fmt.Errorf("failed to read index: %w", err)
 	}
 
 	dmp := diffmatchpatch.New()
@@ -101,8 +106,7 @@ func GetGitDiffIgnoringMoves(ctx context.Context) (string, error) {
 
 		var newContent string
 		if fileStatus.Staging != gogit.Deleted {
-			// NOTE: reads working tree; for exact staged content, use index blob or `git show :path`.
-			if data, err := os.ReadFile(newPath); err == nil && !isBinary(data) {
+			if data, err := readStaged(repo, idx, newPath); err == nil && !isBinary(data) {
 				newContent = string(data)
 			}
 		}
@@ -142,6 +146,26 @@ func GetGitDiffIgnoringMoves(ctx context.Context) (string, error) {
 	return cleanedDiff, nil
 }
 
+// readStaged returns the content of path as recorded in the index. It fails for
+// paths that are not staged. For symlinks it returns the link target, never the
+// content of the file the link points to.
+func readStaged(repo *gogit.Repository, idx *index.Index, path string) ([]byte, error) {
+	entry, err := idx.Entry(path)
+	if err != nil {
+		return nil, err
+	}
+	blob, err := repo.BlobObject(entry.Hash)
+	if err != nil {
+		return nil, err
+	}
+	reader, err := blob.Reader()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = reader.Close() }()
+	return io.ReadAll(reader)
+}
+
 // getDiffAgainstEmptyIgnoringMoves computes a diff vs empty repo.
 func getDiffAgainstEmptyIgnoringMoves(repo *gogit.Repository) (string, error) {
 	worktree, err := repo.Worktree()
@@ -153,6 +177,11 @@ func getDiffAgainstEmptyIgnoringMoves(repo *gogit.Repository) (string, error) {
 		return "", fmt.Errorf("failed to get worktree status: %w", err)
 	}
 
+	idx, err := repo.Storer.Index()
+	if err != nil {
+		return "", fmt.Errorf("failed to read index: %w", err)
+	}
+
 	dmp := diffmatchpatch.New()
 	var diffResult strings.Builder
 
@@ -162,7 +191,7 @@ func getDiffAgainstEmptyIgnoringMoves(repo *gogit.Repository) (string, error) {
 		}
 		var newContent string
 		if fileStatus.Staging != gogit.Deleted {
-			data, err := os.ReadFile(filePath)
+			data, err := readStaged(repo, idx, filePath)
 			if err == nil && !isBinary(data) {
 				newContent = string(data)
 			}
@@ -563,7 +592,7 @@ func partialCommit(chunks []DiffChunk, selected map[int]bool, client any) error 
 		return fmt.Errorf("failed to apply patch: %w", err)
 	}
 
-	// Recompute diff (still from working tree, see note above).
+	// Recompute diff from the updated index.
 	partialDiff, err := GetGitDiffIgnoringMoves(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get partial diff: %w", err)
